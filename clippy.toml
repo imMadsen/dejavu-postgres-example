@@ -1,0 +1,10 @@
+# Shared clippy settings for every package (clippy searches parent directories
+# for this file). Lint levels are set in each package's Cargo.toml `[lints]`.
+avoid-breaking-exported-api = false
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = false
+missing-docs-in-crate-items = true

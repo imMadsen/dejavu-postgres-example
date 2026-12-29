@@ -1,0 +1,20 @@
+FROM docker.io/library/debian:13-slim
+
+# Host keys are created at build time, so they survive container restarts.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        dbus openssh-server systemd systemd-sysv \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p -m 700 /root/.ssh
+
+COPY sshd_config /etc/ssh/sshd_config.d/test-host.conf
+# A throwaway key, committed so the example works without setup. Anyone with
+# this repository can log in, so never use it outside the test hosts.
+COPY test_key.pub /root/.ssh/authorized_keys
+
+EXPOSE 22
+
+# Asks systemd to shut down cleanly.
+STOPSIGNAL SIGRTMIN+3
+# Podman sets the container up for systemd when it sees this command.
+CMD ["/sbin/init"]

@@ -1,0 +1,17 @@
+# Written by dejavu (setup_postgres_cluster). Replaces Debian's init script.
+[Unit]
+Description=repmgrd: watches PostgreSQL {service} and fails over
+After=network-online.target {service}.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=postgres
+Group=postgres
+ExecStart={repmgrd} -f /etc/repmgr.conf --daemonize=false
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

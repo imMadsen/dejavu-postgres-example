@@ -1,0 +1,45 @@
+# One container per host in src/main.rs, on the same SSH port. They share a
+# network, so the cluster's members reach each other on the addresses that
+# PostgresClusterConfig in src/main.rs expects.
+x-test-host: &test-host
+  build:
+    context: ./test-host
+    dockerfile: Containerfile
+  # keepalived adds and removes the cluster's VIP, and sends VRRP and ARP
+  # packets for it.
+  cap_add:
+    - NET_ADMIN
+    - NET_RAW
+
+services:
+  development-database1:
+    <<: *test-host
+    ports:
+      # Local only by default. Set SSH_BIND=0.0.0.0 to reach it from a dev container.
+      - "${SSH_BIND:-127.0.0.1}:2222:22"
+    networks:
+      cluster:
+        ipv4_address: 10.89.10.11
+
+  development-database2:
+    <<: *test-host
+    ports:
+      - "${SSH_BIND:-127.0.0.1}:2223:22"
+    networks:
+      cluster:
+        ipv4_address: 10.89.10.12
+
+  development-database3:
+    <<: *test-host
+    ports:
+      - "${SSH_BIND:-127.0.0.1}:2224:22"
+    networks:
+      cluster:
+        ipv4_address: 10.89.10.13
+
+networks:
+  cluster:
+    ipam:
+      config:
+        # 10.89.10.10 is left free for the VIP.
+        - subnet: 10.89.10.0/24

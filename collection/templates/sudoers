@@ -1,0 +1,3 @@
+# Written by dejavu (setup_postgres_cluster).
+# repmgr runs as postgres, and starts and stops PostgreSQL through systemd.
+postgres ALL=(root) NOPASSWD: /usr/bin/systemctl start {service}, /usr/bin/systemctl stop {service}, /usr/bin/systemctl restart {service}, /usr/bin/systemctl reload {service}
