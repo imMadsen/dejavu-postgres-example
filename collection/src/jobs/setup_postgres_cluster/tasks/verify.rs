@@ -1,4 +1,4 @@
-//! Subjob: check that the VIP leads to the primary, and only to it.
+//! Task: check that the VIP leads to the primary, and only to it.
 
 use std::mem;
 
@@ -6,8 +6,9 @@ use anyhow::{Result, ensure};
 use dejavu::JobContext;
 use dejavu_std::debug;
 
-use crate::config::{ClusterMember, PostgresClusterConfig};
-use crate::shell::{query, wait_for};
+use crate::jobs::setup_postgres_cluster::config::{ClusterMember, PostgresClusterConfig};
+use crate::jobs::setup_postgres_cluster::steps::postgres::query;
+use crate::jobs::setup_postgres_cluster::steps::wait::wait_for;
 
 /// Who holds the VIP, as every host of the run sees it.
 #[derive(Default)]
@@ -27,8 +28,8 @@ impl dejavu::Shared for VipHolders {}
 ///
 /// If the VIP is missing, held twice, held by a standby, or does not lead
 /// to a primary.
-pub async fn verify_vip<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn verify_vip(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
     me: &ClusterMember,
     primary: &ClusterMember,

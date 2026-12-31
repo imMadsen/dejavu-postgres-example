@@ -1,13 +1,13 @@
-//! Subjobs: find the primary, and set it up.
+//! Tasks: find the primary, and set it up.
 
 use anyhow::{Result, bail, ensure};
-use dejavu::{JobContext, quote};
-use dejavu_std::{command, debug};
+use dejavu::{JobContext, Secret, quote};
+use dejavu_std::{CommandOpts, command, debug};
 
-use crate::config::{ClusterMember, PostgresClusterConfig};
-use crate::repmgr::REPMGR_CONF;
-use crate::secret::secret_input;
-use crate::shell::{as_postgres, look, query, run};
+use crate::jobs::setup_postgres_cluster::config::{ClusterMember, PostgresClusterConfig};
+use crate::jobs::setup_postgres_cluster::steps::postgres::{POSTGRES_HOME, psql, query, run_as_postgres};
+
+use super::repmgr::REPMGR_CONF;
 
 /// Finds the member that is primary now: the one that answers as repmgr and
 /// is not in recovery. A node only answers as repmgr once it has joined the
@@ -19,23 +19,25 @@ use crate::shell::{as_postgres, look, query, run};
 ///
 /// If two members are primary: the cluster is split, and a person has to
 /// decide which one keeps its data.
-pub async fn find_primary<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn find_primary(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
 ) -> Result<ClusterMember> {
     // One read-only command that asks all, printing `name answer` lines.
-    let psql = quote(&config.bin("psql"));
-    let sql = quote("select pg_is_in_recovery()");
     let asks: Vec<String> = config
         .members
         .iter()
         .map(|member| {
-            let conninfo = quote(&config.repmgr_conninfo(&member.address));
-            let ask = as_postgres(&format!("{psql} -X -A -t -q {conninfo} -c {sql}"));
+            let ask = psql(config, &config.repmgr_conninfo(&member.address), "select pg_is_in_recovery()");
             format!("echo {} $({ask} 2>/dev/null || echo unreachable)", quote(&member.name))
         })
         .collect();
-    let output = command(ctx, &asks.join("; "), look()).await?;
+    let look = CommandOpts {
+        read_only: true,
+        chdir: POSTGRES_HOME,
+        ..CommandOpts::default()
+    };
+    let output = command(ctx, &asks.join("; "), look).await?;
 
     let primaries: Vec<&ClusterMember> = output
         .stdout
@@ -71,11 +73,11 @@ pub async fn find_primary<THost, TTag>(
 /// # Errors
 ///
 /// If this node is a standby, or a command fails.
-pub async fn setup_primary<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn setup_primary(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
     me: &ClusterMember,
-    repmgr_password: &str,
+    repmgr_password: &Secret,
 ) -> Result<()> {
     let in_recovery = query(ctx, config, "postgres", "select pg_is_in_recovery()").await?;
     ensure!(
@@ -87,20 +89,24 @@ pub async fn setup_primary<THost, TTag>(
     let role = query(ctx, config, "postgres", "select 1 from pg_roles where rolname = 'repmgr'").await?;
     if role.as_deref() != Some("1") {
         // repmgr needs a superuser to install its extension and to promote.
-        run(ctx, &as_postgres(&format!("{} --superuser --replication repmgr", quote(&config.bin("createuser"))))).await?;
+        run_as_postgres(ctx, &config.bin("createuser"), &["--superuser", "--replication", "repmgr"], "").await?;
     }
     let database = query(ctx, config, "postgres", "select 1 from pg_database where datname = 'repmgr'").await?;
     if database.as_deref() != Some("1") {
-        run(ctx, &as_postgres(&format!("{} --owner=repmgr repmgr", quote(&config.bin("createdb"))))).await?;
+        run_as_postgres(ctx, &config.bin("createdb"), &["--owner=repmgr", "repmgr"], "").await?;
     }
 
     // Logging in over the network with `.pgpass` proves the password, and
     // pg_hba.conf, are right; only if it fails is the password set.
     let conninfo = config.repmgr_conninfo(&me.address);
     if query(ctx, config, &conninfo, "select 1").await?.is_none() {
-        let sql = format!("alter role repmgr with password '{}';\n", repmgr_password.replace('\'', "''"));
-        let cmd = as_postgres(&format!("{} -X -q -v ON_ERROR_STOP=1 -p {} -d postgres -f -", quote(&config.bin("psql")), config.port));
-        secret_input(ctx, "set the password of repmgr", &cmd, sql, repmgr_password).await?;
+        // On stdin, as other users of the host can see a command line. Escaped
+        // with `map`, so that an error which quotes it is masked too.
+        let escaped = repmgr_password.map(|text| text.replace('\'', "''"));
+        let sql = format!("alter role repmgr with password '{}';\n", escaped.reveal());
+        let port = config.port.to_string();
+        let args = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-p", &port, "-d", "postgres", "-f", "-"];
+        run_as_postgres(ctx, &config.bin("psql"), &args, &sql).await?;
         ensure!(
             query(ctx, config, &conninfo, "select 1").await?.is_some(),
             "repmgr still cannot log in to {} over the network; check pg_hba.conf and `members`",
@@ -111,8 +117,8 @@ pub async fn setup_primary<THost, TTag>(
     let sql = format!("select type from repmgr.nodes where node_id = {} and active", me.id);
     if query(ctx, config, "repmgr", &sql).await?.as_deref() != Some("primary") {
         // --force replaces the record of a node that was a standby before.
-        let register = format!("{} -f {REPMGR_CONF} primary register --force", quote(&config.bin("repmgr")));
-        run(ctx, &as_postgres(&register)).await?;
+        let register = ["-f", REPMGR_CONF, "primary", "register", "--force"];
+        run_as_postgres(ctx, &config.bin("repmgr"), &register, "").await?;
     }
     Ok(())
 }

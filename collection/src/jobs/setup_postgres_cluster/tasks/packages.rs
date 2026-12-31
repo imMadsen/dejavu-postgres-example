@@ -1,4 +1,4 @@
-//! Subjob: install PostgreSQL, repmgr and keepalived.
+//! Task: install PostgreSQL, repmgr and keepalived.
 
 use std::time::Duration;
 
@@ -6,7 +6,7 @@ use anyhow::Result;
 use dejavu::JobContext;
 use dejavu_apt::{AptOpts, AptUpdateOpts, PackageState, apt, apt_update};
 
-use crate::config::PostgresClusterConfig;
+use crate::jobs::setup_postgres_cluster::config::PostgresClusterConfig;
 
 /// Installs the packages of every node. Debian creates and starts the
 /// cluster `main` with them; the later subjobs configure it.
@@ -14,12 +14,12 @@ use crate::config::PostgresClusterConfig;
 /// # Errors
 ///
 /// If apt fails.
-pub async fn install_packages<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn install_packages(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
 ) -> Result<()> {
     let hourly = AptUpdateOpts {
-        max_age: Some(Duration::from_secs(60 * 60)),
+        if_older_than: Duration::from_secs(60 * 60),
     };
     apt_update(ctx, hourly).await?;
 

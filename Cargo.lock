@@ -687,10 +687,11 @@ checksum = "759826d540d3707afbe81a6bf65c19d99a57c83859d0b79679db04f0513c2a92"
 
 [[package]]
 name = "dejavu"
-version = "0.1.0"
-source = "git+https://github.com/imMadsen/dejavu#5e895328ef06228e0677540c019868820c85ee9c"
+version = "0.2.0"
+source = "git+https://github.com/imMadsen/dejavu#e2b18a12fee87eca6fbcecaf696a663df2c45b29"
 dependencies = [
  "anyhow",
+ "dejavu-derive",
  "futures-util",
  "russh",
  "tokio",
@@ -698,8 +699,8 @@ dependencies = [
 
 [[package]]
 name = "dejavu-apt"
-version = "0.1.0"
-source = "git+https://github.com/imMadsen/dejavu#5e895328ef06228e0677540c019868820c85ee9c"
+version = "0.2.0"
+source = "git+https://github.com/imMadsen/dejavu#e2b18a12fee87eca6fbcecaf696a663df2c45b29"
 dependencies = [
  "anyhow",
  "dejavu",
@@ -707,8 +708,8 @@ dependencies = [
 
 [[package]]
 name = "dejavu-cli"
-version = "0.1.0"
-source = "git+https://github.com/imMadsen/dejavu#5e895328ef06228e0677540c019868820c85ee9c"
+version = "0.2.0"
+source = "git+https://github.com/imMadsen/dejavu#e2b18a12fee87eca6fbcecaf696a663df2c45b29"
 dependencies = [
  "anyhow",
  "clap",
@@ -716,10 +717,21 @@ dependencies = [
  "dejavu-std",
  "jiff",
  "ratatui",
+ "rustix",
  "serde",
  "serde_json",
  "similar",
  "tokio",
+]
+
+[[package]]
+name = "dejavu-derive"
+version = "0.2.0"
+source = "git+https://github.com/imMadsen/dejavu#e2b18a12fee87eca6fbcecaf696a663df2c45b29"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -735,8 +747,8 @@ dependencies = [
 
 [[package]]
 name = "dejavu-std"
-version = "0.1.0"
-source = "git+https://github.com/imMadsen/dejavu#5e895328ef06228e0677540c019868820c85ee9c"
+version = "0.2.0"
+source = "git+https://github.com/imMadsen/dejavu#e2b18a12fee87eca6fbcecaf696a663df2c45b29"
 dependencies = [
  "anyhow",
  "dejavu",
@@ -745,8 +757,8 @@ dependencies = [
 
 [[package]]
 name = "dejavu-systemd"
-version = "0.1.0"
-source = "git+https://github.com/imMadsen/dejavu#5e895328ef06228e0677540c019868820c85ee9c"
+version = "0.2.0"
+source = "git+https://github.com/imMadsen/dejavu#e2b18a12fee87eca6fbcecaf696a663df2c45b29"
 dependencies = [
  "anyhow",
  "dejavu",
@@ -3066,6 +3078,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",

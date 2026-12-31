@@ -47,8 +47,9 @@ advance, such as in CI, run:
 cargo run -- job setup_postgres_cluster --plain -e PostgresClusterConfig.repmgr_password=secret
 ```
 
-The password is never written to the run's log in `.dejavu/runs/`. A value
-you give with `-e` stays in your shell's history, though.
+The password is a `Secret`: it is not shown while you type it, and the run's
+log in `.dejavu/runs/` shows `********` in its place. A value you give with
+`-e` stays in your shell's history, though.
 
 **3. Run it again**
 

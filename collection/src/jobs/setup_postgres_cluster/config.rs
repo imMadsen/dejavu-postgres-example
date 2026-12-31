@@ -2,11 +2,10 @@
 //! settings. Set it with overrides in your inventory.
 
 use std::collections::HashSet;
-use std::fmt::{self, Debug, Formatter};
 use std::net::IpAddr;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use dejavu::FromArg;
+use dejavu::{Config, FromArg, Secret};
 
 /// One node of the cluster.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,57 +85,56 @@ impl FromArg for PostgresSetting {
     }
 }
 
-dejavu::config! {
-    /// The config of [`setup_postgres_cluster`](crate::setup_postgres_cluster).
-    /// `members`, `initial_primary` and `vip` have no useful default, so every
-    /// cluster overrides them, such as for the tag its hosts share.
-    pub struct PostgresClusterConfig {
-        /// Every node of the cluster, also those a run leaves out.
-        pub members: Vec<ClusterMember>,
-        /// The name of the member that becomes primary when the cluster is
-        /// first set up. Once it exists, the job follows whichever node is
-        /// primary.
-        pub initial_primary: String,
+/// The config of [`setup_postgres_cluster`](crate::jobs::setup_postgres_cluster()).
+/// `members`, `initial_primary` and `vip` have no useful default, so every
+/// cluster overrides them, such as for the tag its hosts share.
+#[derive(Debug, Config)]
+pub struct PostgresClusterConfig {
+    /// Every node of the cluster, also those a run leaves out.
+    pub members: Vec<ClusterMember>,
+    /// The name of the member that becomes primary when the cluster is
+    /// first set up. Once it exists, the job follows whichever node is
+    /// primary.
+    pub initial_primary: String,
 
-        /// The PostgreSQL major version, as Debian packages it.
-        pub postgres_version: u32,
-        /// The Debian cluster name, as in `pg_lsclusters`.
-        pub cluster: String,
-        /// The port PostgreSQL listens on.
-        pub port: u16,
-        /// Networks that may connect to every database with a password, such
-        /// as `10.0.0.0/24`.
-        pub client_networks: Vec<String>,
-        /// Extra `postgresql.conf` settings. A change restarts PostgreSQL,
-        /// once `restart_postgres` agrees.
-        pub postgres_settings: Vec<PostgresSetting>,
+    /// The PostgreSQL major version, as Debian packages it.
+    pub postgres_version: u32,
+    /// The Debian cluster name, as in `pg_lsclusters`.
+    pub cluster: String,
+    /// The port PostgreSQL listens on.
+    pub port: u16,
+    /// Networks that may connect to every database with a password, such
+    /// as `10.0.0.0/24`.
+    pub client_networks: Vec<String>,
+    /// Extra `postgresql.conf` settings. A change restarts PostgreSQL,
+    /// once `restart_postgres` agrees.
+    pub postgres_settings: Vec<PostgresSetting>,
 
-        /// The virtual IP that always points at the primary.
-        pub vip: String,
-        /// The prefix length of the VIP, such as `24`.
-        pub vip_prefix: u8,
-        /// The network interface the VIP is added to.
-        pub vip_interface: String,
-        /// The VRRP router id, 1 to 255: unique among the keepalived clusters
-        /// that share a network.
-        pub virtual_router_id: u8,
+    /// The virtual IP that always points at the primary.
+    pub vip: String,
+    /// The prefix length of the VIP, such as `24`.
+    pub vip_prefix: u8,
+    /// The network interface the VIP is added to.
+    pub vip_interface: String,
+    /// The VRRP router id, 1 to 255: unique among the keepalived clusters
+    /// that share a network.
+    pub virtual_router_id: u8,
 
-        /// How many times repmgrd retries a lost primary before failing over.
-        pub reconnect_attempts: u32,
-        /// Seconds between those retries. Failover starts after about
-        /// `reconnect_attempts * reconnect_interval` seconds.
-        pub reconnect_interval: u32,
+    /// How many times repmgrd retries a lost primary before failing over.
+    pub reconnect_attempts: u32,
+    /// Seconds between those retries. Failover starts after about
+    /// `reconnect_attempts * reconnect_interval` seconds.
+    pub reconnect_interval: u32,
 
-        /// The password of the repmgr user, which the nodes log in with.
-        /// Asked for once per run where no override sets it, and never written
-        /// to the run's log. Do not set it in the inventory: that puts it in
-        /// your source code.
-        pub repmgr_password: Option<String>,
-        /// Whether a node that already serves the cluster may restart
-        /// PostgreSQL when its settings changed. Asked for when it is needed
-        /// and no override sets it.
-        pub restart_postgres: Option<bool>,
-    }
+    /// The password of the repmgr user, which the nodes log in with.
+    /// Asked for once per run where no override sets it, and never written
+    /// to the run's log. Do not set it in the inventory: that puts it in
+    /// your source code.
+    pub repmgr_password: Option<Secret>,
+    /// Whether a node that already serves the cluster may restart
+    /// PostgreSQL when its settings changed. Asked for when it is needed
+    /// and no override sets it.
+    pub restart_postgres: Option<bool>,
 }
 
 impl Default for PostgresClusterConfig {
@@ -158,29 +156,6 @@ impl Default for PostgresClusterConfig {
             repmgr_password: None,
             restart_postgres: None,
         }
-    }
-}
-
-/// As `show-config` prints it: every field, but the password hidden.
-impl Debug for PostgresClusterConfig {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PostgresClusterConfig")
-            .field("members", &self.members)
-            .field("initial_primary", &self.initial_primary)
-            .field("postgres_version", &self.postgres_version)
-            .field("cluster", &self.cluster)
-            .field("port", &self.port)
-            .field("client_networks", &self.client_networks)
-            .field("postgres_settings", &self.postgres_settings)
-            .field("vip", &self.vip)
-            .field("vip_prefix", &self.vip_prefix)
-            .field("vip_interface", &self.vip_interface)
-            .field("virtual_router_id", &self.virtual_router_id)
-            .field("reconnect_attempts", &self.reconnect_attempts)
-            .field("reconnect_interval", &self.reconnect_interval)
-            .field("repmgr_password", &self.repmgr_password.as_ref().map(|_| "********"))
-            .field("restart_postgres", &self.restart_postgres)
-            .finish()
     }
 }
 
@@ -296,8 +271,6 @@ impl PostgresClusterConfig {
 
 #[cfg(test)]
 mod tests {
-    use dejavu::Config as _;
-
     use super::*;
 
     fn valid() -> PostgresClusterConfig {
@@ -342,7 +315,7 @@ mod tests {
     #[test]
     fn hides_the_password() {
         let config = PostgresClusterConfig {
-            repmgr_password: Some("hunter2".into()),
+            repmgr_password: Some(Secret::new("hunter2")),
             ..valid()
         };
         let shown = format!("{config:?}");

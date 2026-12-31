@@ -1,20 +1,22 @@
 //! The job that sets up the cluster.
 
-use std::fmt::Display;
-
 use anyhow::Result;
 use dejavu::JobContext;
 use dejavu_std::{debug, prompt};
 
-use crate::config::PostgresClusterConfig;
-use crate::keepalived::setup_keepalived;
-use crate::node::identify_node;
-use crate::packages::install_packages;
-use crate::postgres::configure_postgres;
-use crate::primary::{find_primary, setup_primary};
-use crate::repmgr::{configure_repmgr, run_repmgrd};
-use crate::standby::setup_standby;
-use crate::verify::verify_vip;
+pub mod config;
+mod steps;
+mod tasks;
+
+use config::PostgresClusterConfig;
+use tasks::keepalived::setup_keepalived;
+use tasks::node::identify_node;
+use tasks::packages::install_packages;
+use tasks::postgres::configure_postgres;
+use tasks::primary::{find_primary, setup_primary};
+use tasks::repmgr::{configure_repmgr, run_repmgrd};
+use tasks::standby::setup_standby;
+use tasks::verify::verify_vip;
 
 /// Sets up a highly available PostgreSQL cluster on every member at once.
 ///
@@ -40,14 +42,10 @@ use crate::verify::verify_vip;
 ///
 /// If the config is invalid, a node cannot be set up, or the VIP does not
 /// end up on the primary.
-pub async fn setup_postgres_cluster<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn setup_postgres_cluster(
+    ctx: &mut JobContext<'_>,
     config: PostgresClusterConfig,
-) -> Result<()>
-where
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
-{
+) -> Result<()> {
     config.validate()?;
     let me = identify_node(ctx, &config).await?;
     let password = prompt(

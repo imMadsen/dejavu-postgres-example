@@ -6,7 +6,7 @@ and a virtual IP on the primary with keepalived. The [example](../) uses it.
 
 | What | Kind | What it does |
 | --- | --- | --- |
-| `setup_postgres_cluster` | Job | Installs and configures every member, then sets up the primary, the standbys, failover and the VIP |
+| `jobs::setup_postgres_cluster` | Job | Installs and configures every member, then sets up the primary, the standbys, failover and the VIP |
 | `PostgresClusterConfig` | Config | The members, the VIP, the PostgreSQL settings and the repmgr password, read by `setup_postgres_cluster` |
 | `ClusterMember` | Type | One member: its repmgr id, name, address and failover priority |
 | `PostgresSetting` | Type | One `postgresql.conf` setting |
@@ -14,10 +14,11 @@ and a virtual IP on the primary with keepalived. The [example](../) uses it.
 ## Use it
 
 ```rust
-use dejavu_postgres::{ClusterMember, PostgresClusterConfig, setup_postgres_cluster};
+use dejavu_postgres::{ClusterMember, PostgresClusterConfig, jobs};
 
 Inventory::new(Host::all())
-    .override_(Tag::Database, |c: &mut PostgresClusterConfig| {
+    .tag(Database)
+    .override_config(Database, |c: &mut PostgresClusterConfig| {
         c.members = vec![
             ClusterMember::new(1, "db1", "10.0.0.11"),
             ClusterMember::new(2, "db2", "10.0.0.12"),
@@ -26,7 +27,7 @@ Inventory::new(Host::all())
         c.vip = "10.0.0.10".into();
         c.client_networks = vec!["10.0.0.0/24".into()];
     })
-    .job("setup_postgres_cluster", setup_postgres_cluster)
+    .job("setup_postgres_cluster", jobs::setup_postgres_cluster)
 ```
 
 Run the job on every member at once, as the hosts wait for each other. Each
@@ -45,7 +46,7 @@ cargo run -- job setup_postgres_cluster -e PostgresClusterConfig.postgres_settin
 
 | Field | Asked when |
 | --- | --- |
-| `repmgr_password` | On every run, once for all hosts. Never written to the run's log. Don't set it in your inventory, which puts it in your source code |
+| `repmgr_password` | On every run, once for all hosts. A `Secret`, so it is masked in the run's log. Don't set it in your inventory, which puts it in your source code |
 | `restart_postgres` | When the settings changed on a node that already serves the cluster |
 
 ## What it needs

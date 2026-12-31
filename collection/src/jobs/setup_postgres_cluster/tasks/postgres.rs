@@ -1,17 +1,17 @@
-//! Subjob: configure PostgreSQL the same way on every node.
+//! Task: configure PostgreSQL the same way on every node.
 
-use std::fmt::Display;
 use std::net::IpAddr;
 
 use anyhow::{Result, ensure};
-use dejavu::JobContext;
-use dejavu_std::{FileOpts, confirm, debug, template, vars};
+use dejavu::{JobContext, Secret};
+use dejavu_std::{FileOpts, Template, confirm, debug, template};
 use dejavu_systemd::{ServiceOpts, ServiceState, service};
 
-use crate::config::PostgresClusterConfig;
-use crate::repmgr::REPMGR_CONF;
-use crate::secret::secret_file;
-use crate::shell::{holds, query};
+use crate::jobs::setup_postgres_cluster::config::PostgresClusterConfig;
+use crate::jobs::setup_postgres_cluster::steps::postgres::query;
+use crate::jobs::setup_postgres_cluster::steps::wait::holds;
+
+use super::repmgr::REPMGR_CONF;
 
 /// Where the postgres user's password file is: repmgr, the standbys and the
 /// keepalived check all log in with it.
@@ -45,15 +45,11 @@ fn pgpass_field(field: &str) -> String {
 ///
 /// If PostgreSQL is stopped on a node that may have been primary, a file
 /// cannot be written, or PostgreSQL rejects `pg_hba.conf`.
-pub async fn configure_postgres<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn configure_postgres(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
-    repmgr_password: &str,
-) -> Result<()>
-where
-    THost: PartialEq + Display,
-    TTag: Ord + Display,
-{
+    repmgr_password: &Secret,
+) -> Result<()> {
     let unit = config.service();
     if !holds(ctx, &format!("systemctl is-active --quiet {unit}")).await? {
         // Safe to start: a node the job never set up (no repmgr.conf), or a
@@ -71,9 +67,9 @@ where
     let in_service = query(ctx, config, "repmgr", "select 1").await?.is_some();
 
     let owned = FileOpts {
-        owner: Some("postgres".into()),
-        group: Some("postgres".into()),
-        mode: Some(0o640),
+        owner: "postgres",
+        group: "postgres",
+        mode: 0o640,
         ..FileOpts::default()
     };
 
@@ -82,9 +78,11 @@ where
         .iter()
         .map(|setting| format!("{} = {}", setting.name, conf_value(&setting.value)))
         .collect();
-    let vars = vars! { port = config.port, settings = settings.join("\n") };
+    let conf = Template::new(include_str!("../../../../templates/postgresql.conf"))
+        .set("port", config.port)
+        .set("settings", settings.join("\n"));
     let dest = format!("{}/conf.d/cluster.conf", config.config_dir());
-    let settings = template!(ctx, "templates/postgresql.conf", &dest, &vars, owned.clone()).await?;
+    let settings = template(ctx, conf, &dest, owned).await?;
 
     let members: Vec<String> = config
         .members
@@ -102,12 +100,18 @@ where
         .iter()
         .map(|network| format!("host    all          all       {network:<16} scram-sha-256"))
         .collect();
-    let vars = vars! { members = members.join("\n"), clients = clients.join("\n") };
+    let hba = Template::new(include_str!("../../../../templates/pg_hba.conf"))
+        .set("members", members.join("\n"))
+        .set("clients", clients.join("\n"));
     let dest = format!("{}/pg_hba.conf", config.config_dir());
-    let hba = template!(ctx, "templates/pg_hba.conf", &dest, &vars, owned).await?;
+    let hba = template(ctx, hba, &dest, owned).await?;
 
-    let pgpass = format!("*:{}:*:repmgr:{}\n", config.port, pgpass_field(repmgr_password));
-    secret_file(ctx, PGPASS, pgpass, "postgres", 0o600).await?;
+    // Escaped with `map`, so the escaped password is masked in the log too.
+    let pgpass = Template::new("*:{port}:*:repmgr:{password}\n")
+        .set("port", config.port)
+        .set("password", repmgr_password.map(pgpass_field));
+    let private = FileOpts { mode: 0o600, ..owned };
+    template(ctx, pgpass, PGPASS, private).await?;
 
     if settings.changed() {
         let agreed = !in_service

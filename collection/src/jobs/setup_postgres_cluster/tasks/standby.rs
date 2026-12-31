@@ -1,12 +1,14 @@
-//! Subjob: make this node a standby of the primary.
+//! Task: make this node a standby of the primary.
 
 use anyhow::{Result, ensure};
-use dejavu::{JobContext, quote};
+use dejavu::JobContext;
 use dejavu_systemd::{ServiceOpts, ServiceState, service};
 
-use crate::config::{ClusterMember, PostgresClusterConfig};
-use crate::repmgr::REPMGR_CONF;
-use crate::shell::{as_postgres, psql, query, run, wait_for};
+use crate::jobs::setup_postgres_cluster::config::{ClusterMember, PostgresClusterConfig};
+use crate::jobs::setup_postgres_cluster::steps::postgres::{POSTGRES_HOME, psql, query, run_as_postgres};
+use crate::jobs::setup_postgres_cluster::steps::wait::wait_for;
+
+use super::repmgr::REPMGR_CONF;
 
 /// Makes this node a standby that streams from `primary`. A node that is a
 /// standby already is only registered, if it is not yet. A fresh node is
@@ -16,8 +18,8 @@ use crate::shell::{as_postgres, psql, query, run, wait_for};
 /// # Errors
 ///
 /// If the node holds data of its own, or a command fails.
-pub async fn setup_standby<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+pub async fn setup_standby(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
     me: &ClusterMember,
     primary: &ClusterMember,
@@ -30,8 +32,8 @@ pub async fn setup_standby<THost, TTag>(
 
     let sql = format!("select type from repmgr.nodes where node_id = {} and active", me.id);
     if query(ctx, config, "repmgr", &sql).await?.as_deref() != Some("standby") {
-        let register = format!("{} -f {REPMGR_CONF} standby register --force", quote(&config.bin("repmgr")));
-        run(ctx, &as_postgres(&register)).await?;
+        let register = ["-f", REPMGR_CONF, "standby", "register", "--force"];
+        run_as_postgres(ctx, &config.bin("repmgr"), &register, "").await?;
     }
     Ok(())
 }
@@ -39,8 +41,8 @@ pub async fn setup_standby<THost, TTag>(
 /// Fails unless the node's PostgreSQL holds only Debian's empty databases,
 /// so a clone loses nothing. A former primary has the repmgr database, so it
 /// is refused too: it must be rejoined, which keeps what can be kept.
-async fn ensure_disposable<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+async fn ensure_disposable(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
     me: &ClusterMember,
 ) -> Result<()> {
@@ -59,24 +61,22 @@ async fn ensure_disposable<THost, TTag>(
 
 /// Replaces the node's data with a copy of `primary`'s and starts it as a
 /// standby.
-async fn clone_from<THost, TTag>(
-    ctx: &mut JobContext<'_, THost, TTag>,
+async fn clone_from(
+    ctx: &mut JobContext<'_>,
     config: &PostgresClusterConfig,
     me: &ClusterMember,
     primary: &ClusterMember,
 ) -> Result<()> {
     let unit = config.service();
     service(ctx, &unit, ServiceState::Stopped, ServiceOpts::default()).await?;
-    let clone = format!(
-        "{} -f {REPMGR_CONF} -h {} -p {} -U repmgr -d repmgr standby clone --force",
-        quote(&config.bin("repmgr")),
-        quote(&primary.address),
-        config.port,
-    );
-    run(ctx, &as_postgres(&clone)).await?;
+    let port = config.port.to_string();
+    let from = ["-f", REPMGR_CONF, "-h", &primary.address, "-p", &port, "-U", "repmgr", "-d", "repmgr"];
+    let clone = [&from[..], &["standby", "clone", "--force"]].concat();
+    run_as_postgres(ctx, &config.bin("repmgr"), &clone, "").await?;
     service(ctx, &unit, ServiceState::Started, ServiceOpts::default()).await?;
 
-    let standing_by = format!("[ \"$({})\" = t ]", psql(config, "postgres", "select pg_is_in_recovery()"));
+    let in_recovery = psql(config, "postgres", "select pg_is_in_recovery()");
+    let standing_by = format!("cd {POSTGRES_HOME} && [ \"$({in_recovery})\" = t ]");
     ensure!(
         wait_for(ctx, &standing_by, 60).await?,
         "{} did not come up as a standby after the clone; see `journalctl -u {unit}`",
